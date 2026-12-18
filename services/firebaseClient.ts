@@ -1,28 +1,46 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
-import { getMessaging } from 'firebase/messaging';
+import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getMessaging, type Messaging } from 'firebase/messaging';
 
 const firebaseConfig = {
-  apiKey: "AIzaSyCNbuzJPStroRQpetbc-wF7VBKR-Qdu4Qo",
-  authDomain: "pr-connexion-app-123.firebaseapp.com",
-  projectId: "pr-connexion-app-123",
-  storageBucket: "pr-connexion-app-123.firebasestorage.app",
-  messagingSenderId: "1088483110910",
-  appId: "1:1088483110910:web:a9c3c0f6556fe6b2411aaf"
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyCNbuzJPStroRQpetbc-wF7VBKR-Qdu4Qo",
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "pr-connexion-app-123.firebaseapp.com",
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "pr-connexion-app-123",
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "pr-connexion-app-123.firebasestorage.app",
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "1088483110910",
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:1088483110910:web:a9c3c0f6556fe6b2411aaf"
 };
 
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
+export const isFirebaseConfigured = true;
 
-// Initialize Firebase Authentication and get a reference to the service
+const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
-
-// Initialize Cloud Firestore and get a reference to the service
 export const db = getFirestore(app);
 
-// Initialize Firebase Cloud Messaging and get a reference to the service
-export const messaging = typeof window !== 'undefined' ? getMessaging(app) : null;
+let messaging: Messaging | null = null;
+if (typeof window !== 'undefined') {
+  try {
+    messaging = getMessaging(app);
+  } catch {
+    messaging = null;
+  }
+}
 
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  testConnection();
+}
+
+export { messaging };
 export default app;

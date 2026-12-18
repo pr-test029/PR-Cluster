@@ -17,11 +17,70 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signOut,
-  updateProfile,
   signInWithPopup
 } from 'firebase/auth';
 import { auth, db, googleProvider } from './firebaseClient';
-import { Member, Post, TrainingResource, AppNotification, ClusterVictory, DiscussionMessage, Comment } from '../types';
+import {
+  Member,
+  Post,
+  TrainingResource,
+  AppNotification,
+  ClusterVictory,
+  DiscussionMessage,
+  Comment
+} from '../types';
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
 
 export const storageService = {
   // --- AUTHENTIFICATION ---
@@ -35,12 +94,13 @@ export const storageService = {
             if (userDoc.exists()) {
               resolve({ id: userDoc.id, ...userDoc.data() } as Member);
             } else {
-              // Si le document profil n'existe pas encore (ex: premier login Google Auth)
               const newMember: Member = {
                 id: firebaseUser.uid,
                 name: firebaseUser.displayName || 'Utilisatrice',
                 email: firebaseUser.email || '',
-                avatar: firebaseUser.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(firebaseUser.displayName || 'User')}&background=random`,
+                avatar:
+                  firebaseUser.photoURL ||
+                  `https://ui-avatars.com/api/?name=${encodeURIComponent(firebaseUser.displayName || 'User')}&background=random`,
                 joinedDate: new Date().toLocaleDateString(),
                 status: 'En Formation',
                 trainingProgress: 0,
@@ -56,7 +116,7 @@ export const storageService = {
               resolve(newMember);
             }
           } catch (e) {
-            console.error("Error fetching user profile", e);
+            console.error('Error fetching user profile', e);
             resolve(null);
           }
         } else {
@@ -67,9 +127,8 @@ export const storageService = {
   },
 
   login: async (email: string, password?: string): Promise<Member | null> => {
-    // Si pas de password, on suppose une connexion Google (via signInWithGoogle)
     if (!password) {
-      throw new Error("Mot de passe requis pour la connexion par email");
+      throw new Error('Mot de passe requis pour la connexion par email');
     }
     const userCredential = await signInWithEmailAndPassword(auth, email, password);
     const userDoc = await getDoc(doc(db, 'members', userCredential.user.uid));
@@ -90,7 +149,9 @@ export const storageService = {
         id: userCredential.user.uid,
         name: userCredential.user.displayName || 'Utilisatrice Google',
         email: userCredential.user.email || '',
-        avatar: userCredential.user.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(userCredential.user.displayName || 'User')}`,
+        avatar:
+          userCredential.user.photoURL ||
+          `https://ui-avatars.com/api/?name=${encodeURIComponent(userCredential.user.displayName || 'User')}`,
         joinedDate: new Date().toLocaleDateString(),
         status: 'En Formation',
         trainingProgress: 0,
@@ -107,8 +168,10 @@ export const storageService = {
     }
   },
 
-  register: async (userData: Partial<Member> & { city?: string; address?: string; password?: string }): Promise<Member> => {
-    if (!userData.email || !userData.password) throw new Error("Email et mot de passe requis");
+  register: async (
+    userData: Partial<Member> & { city?: string; address?: string; password?: string }
+  ): Promise<Member> => {
+    if (!userData.email || !userData.password) throw new Error('Email et mot de passe requis');
 
     const userCredential = await createUserWithEmailAndPassword(auth, userData.email, userData.password);
 
@@ -147,53 +210,86 @@ export const storageService = {
   getUserData: async (uid: string): Promise<Member | null> => {
     try {
       const userDoc = await getDoc(doc(db, 'members', uid));
-      return userDoc.exists() ? { id: userDoc.id, ...userDoc.data() } as Member : null;
+      return userDoc.exists() ? ({ id: userDoc.id, ...userDoc.data() } as Member) : null;
     } catch (e) {
-      console.error("Error fetching user data", e);
+      console.error('Error fetching user data', e);
       return null;
     }
   },
 
   // --- POSTS ---
   getPosts: async (): Promise<Post[]> => {
-    const q = query(collection(db, 'posts'), orderBy('timestamp', 'desc'));
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) } as Post));
+    const path = 'posts';
+    try {
+      const q = query(collection(db, path), orderBy('timestamp', 'desc'), firestoreLimit(100));
+      const snapshot = await getDocs(q);
+      return snapshot.docs.map((docSnap) => ({ id: docSnap.id, ...(docSnap.data() as any) } as Post));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   },
 
   addPost: async (post: Post): Promise<void> => {
+    const path = 'posts';
     const newPostData = {
       ...post,
       likes: 0,
       comments: 0,
       likedBy: [],
-      timestamp: new Date().toISOString(), // Using ISO string for better sorting in Firestore
+      timestamp: new Date().toISOString(),
     };
-    // remove id if it exists so firestore auto-generates it correctly or we use addDoc
     const { id, ...dataToSave } = newPostData;
-    await addDoc(collection(db, 'posts'), dataToSave);
+    if (dataToSave.image === undefined) {
+      delete dataToSave.image;
+    }
+    try {
+      await addDoc(collection(db, path), dataToSave);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
   },
 
   deletePost: async (postId: string): Promise<void> => {
-    await deleteDoc(doc(db, 'posts', postId));
+    const path = `posts/${postId}`;
+    try {
+      await deleteDoc(doc(db, 'posts', postId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
   },
 
   updatePost: async (post: Post): Promise<void> => {
+    const path = `posts/${post.id}`;
     const { id, ...dataToUpdate } = post;
-    await updateDoc(doc(db, 'posts', id), dataToUpdate as any);
+    try {
+      await updateDoc(doc(db, 'posts', id), dataToUpdate as any);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
   },
 
   // --- MEMBRES ---
   getAllMembers: async (): Promise<Member[]> => {
-    const snapshot = await getDocs(collection(db, 'members'));
-    return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Member));
+    const path = 'members';
+    try {
+      const q = query(collection(db, path), firestoreLimit(200));
+      const snapshot = await getDocs(q);
+      return snapshot.docs.map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as Member));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   },
 
   updateUser: async (userId: string, updates: any): Promise<Member | null> => {
-    const userRef = doc(db, 'members', userId);
-    await updateDoc(userRef, updates);
-    const updatedDoc = await getDoc(userRef);
-    return updatedDoc.exists() ? { id: updatedDoc.id, ...updatedDoc.data() } as Member : null;
+    const path = `members/${userId}`;
+    try {
+      const userRef = doc(db, 'members', userId);
+      await updateDoc(userRef, updates);
+      const updatedDoc = await getDoc(userRef);
+      return updatedDoc.exists() ? ({ id: updatedDoc.id, ...updatedDoc.data() } as Member) : null;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
   },
 
   updateUserLocation: async (userId: string, coords: any, details: any) => {
@@ -202,251 +298,369 @@ export const storageService = {
 
   // --- FORMATIONS ---
   getTrainings: async (): Promise<TrainingResource[]> => {
-    const snapshot = await getDocs(collection(db, 'trainings'));
-    return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as TrainingResource));
+    const path = 'trainings';
+    try {
+      const q = query(collection(db, path), firestoreLimit(100));
+      const snapshot = await getDocs(q);
+      return snapshot.docs.map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as TrainingResource));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   },
 
   addTraining: async (training: TrainingResource): Promise<void> => {
+    const path = 'trainings';
     const { id, ...data } = training;
-    await addDoc(collection(db, 'trainings'), data);
+    try {
+      await addDoc(collection(db, path), data);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
   },
 
   markTrainingCompleted: async (userId: string, trainingId: string) => {
-    const userDoc = await getDoc(doc(db, 'members', userId));
-    if (userDoc.exists()) {
-      const userData = userDoc.data() as Member;
-      const completed = userData.completedTrainings || [];
-      if (!completed.includes(trainingId)) {
-        await updateDoc(doc(db, 'members', userId), { completedTrainings: [...completed, trainingId] });
+    const path = `members/${userId}`;
+    try {
+      const userDoc = await getDoc(doc(db, 'members', userId));
+      if (userDoc.exists()) {
+        const userData = userDoc.data() as Member;
+        const completed = userData.completedTrainings || [];
+        if (!completed.includes(trainingId)) {
+          await updateDoc(doc(db, 'members', userId), {
+            completedTrainings: [...completed, trainingId]
+          });
+        }
       }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
     }
   },
 
   // --- COMMENTAIRES ---
   getCommentsForPost: async (postId: string): Promise<Comment[]> => {
-    const q = query(collection(db, 'comments'), where('postId', '==', postId));
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) } as Comment));
+    const path = 'comments';
+    try {
+      const q = query(collection(db, path), where('postId', '==', postId), firestoreLimit(100));
+      const snapshot = await getDocs(q);
+      return snapshot.docs.map((docSnap) => ({ id: docSnap.id, ...(docSnap.data() as any) } as Comment));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   },
 
   addComment: async (postId: string, content: string, authorId: string) => {
-    const userDoc = await getDoc(doc(db, 'members', authorId));
-    const authorName = userDoc.exists() ? userDoc.data().name : 'Membre';
+    const path = 'comments';
+    try {
+      const userDoc = await getDoc(doc(db, 'members', authorId));
+      const authorName = userDoc.exists() ? userDoc.data().name : 'Membre';
 
-    const newComment = {
-      postId,
-      authorId,
-      authorName,
-      content,
-      timestamp: new Date().toISOString()
-    };
+      const newComment = {
+        postId,
+        authorId,
+        authorName,
+        content,
+        timestamp: new Date().toISOString()
+      };
 
-    await addDoc(collection(db, 'comments'), newComment);
+      await addDoc(collection(db, path), newComment);
 
-    // Increment post comment count
-    const postRef = doc(db, 'posts', postId);
-    const postSnap = await getDoc(postRef);
-    if (postSnap.exists()) {
-      await updateDoc(postRef, { comments: (postSnap.data().comments || 0) + 1 });
+      try {
+        const postRef = doc(db, 'posts', postId);
+        const postSnap = await getDoc(postRef);
+        if (postSnap.exists()) {
+          await updateDoc(postRef, { comments: (postSnap.data().comments || 0) + 1 });
+        }
+      } catch (countErr) {
+        console.warn('Could not update post comment count:', countErr);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
     }
   },
 
   // --- DISCUSSION GÉNÉRALE & PRIVÉE ---
   getDiscussionMessages: async (limitCount = 30, targetId: string = 'group', currentUserId?: string) => {
-    let q;
-    if (targetId === 'group') {
-      // Group messages (no recipientId or recipientId === 'group')
-      q = query(
-        collection(db, 'messages'),
-        where('recipientId', '==', 'group'),
-        orderBy('timestamp', 'desc'),
-        firestoreLimit(limitCount)
-      );
-    } else {
-      // Private messages between currentUserId and targetId
-      // Firestore doesn't support OR across fields easily with orderBy, 
-      // so we use a simpler approach or fetch all and filter in memory for small datasets.
-      // For this app, we'll fetch messages where (authorId == me AND recipientId == target) OR (authorId == target AND recipientId == me)
-      // Note: This requires an index.
-      q = query(
-        collection(db, 'messages'),
-        where('recipientId', 'in', [targetId, currentUserId]),
-        orderBy('timestamp', 'desc'),
-        firestoreLimit(limitCount)
-      );
-    }
-
-    const snapshot = await getDocs(q);
-    let msgs = snapshot.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) } as DiscussionMessage));
-
-    if (targetId !== 'group' && currentUserId) {
-      // Filter further to ensure it's specifically between these two users
-      msgs = msgs.filter(m =>
-        (m.authorId === currentUserId && m.recipientId === targetId) ||
-        (m.authorId === targetId && m.recipientId === currentUserId)
-      );
-    }
-
-    return msgs.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
-  },
-
-  subscribeToMessages: (targetId: string, currentUserId: string, callback: (messages: DiscussionMessage[]) => void) => {
-    let q;
-    if (targetId === 'group') {
-      q = query(
-        collection(db, 'messages'),
-        where('recipientId', '==', 'group'),
-        orderBy('timestamp', 'desc'),
-        firestoreLimit(50)
-      );
-    } else {
-      q = query(
-        collection(db, 'messages'),
-        where('recipientId', 'in', [targetId, currentUserId]),
-        orderBy('timestamp', 'desc'),
-        firestoreLimit(50)
-      );
-    }
-
-    return onSnapshot(q, (snapshot) => {
-      let msgs = snapshot.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) } as DiscussionMessage));
-      if (targetId !== 'group') {
-        msgs = msgs.filter(m =>
-          (m.authorId === currentUserId && m.recipientId === targetId) ||
-          (m.authorId === targetId && m.recipientId === currentUserId)
+    const path = 'messages';
+    try {
+      let q;
+      if (targetId === 'group') {
+        q = query(
+          collection(db, path),
+          where('recipientId', '==', 'group'),
+          orderBy('timestamp', 'desc'),
+          firestoreLimit(limitCount)
+        );
+      } else {
+        q = query(
+          collection(db, path),
+          where('recipientId', 'in', [targetId, currentUserId]),
+          orderBy('timestamp', 'desc'),
+          firestoreLimit(limitCount)
         );
       }
-      callback(msgs.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()));
-    }, (error) => {
-      console.error("Messaging Subscribe Error (may need index):", error);
-    });
+
+      const snapshot = await getDocs(q);
+      let msgs = snapshot.docs.map((docSnap) => ({ id: docSnap.id, ...(docSnap.data() as any) } as DiscussionMessage));
+
+      if (targetId !== 'group' && currentUserId) {
+        msgs = msgs.filter(
+          (m) =>
+            (m.authorId === currentUserId && m.recipientId === targetId) ||
+            (m.authorId === targetId && m.recipientId === currentUserId)
+        );
+      }
+
+      return msgs.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  },
+
+  subscribeToMessages: (
+    targetId: string,
+    currentUserId: string,
+    callback: (messages: DiscussionMessage[]) => void
+  ) => {
+    if (!auth.currentUser || !currentUserId) {
+      return () => {};
+    }
+    const path = 'messages';
+    let q;
+    if (targetId === 'group') {
+      q = query(
+        collection(db, path),
+        where('recipientId', '==', 'group'),
+        orderBy('timestamp', 'desc'),
+        firestoreLimit(50)
+      );
+    } else {
+      q = query(
+        collection(db, path),
+        where('recipientId', 'in', [targetId, currentUserId]),
+        orderBy('timestamp', 'desc'),
+        firestoreLimit(50)
+      );
+    }
+
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        let msgs = snapshot.docs.map((docSnap) => ({ id: docSnap.id, ...(docSnap.data() as any) } as DiscussionMessage));
+        if (targetId !== 'group') {
+          msgs = msgs.filter(
+            (m) =>
+              (m.authorId === currentUserId && m.recipientId === targetId) ||
+              (m.authorId === targetId && m.recipientId === currentUserId)
+          );
+        }
+        callback(msgs.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()));
+      },
+      (error) => {
+        console.error('Messaging Subscribe Error (may need index):', error);
+      }
+    );
   },
 
   markAsRead: async (targetId: string, currentUserId: string) => {
-    // Find messages where I am the recipient and I haven't read them yet
-    const q = query(
-      collection(db, 'messages'),
-      where('recipientId', '==', currentUserId),
-      where('authorId', '==', targetId)
-    );
+    const path = 'messages';
+    try {
+      const q = query(
+        collection(db, path),
+        where('recipientId', '==', currentUserId),
+        where('authorId', '==', targetId),
+        firestoreLimit(50)
+      );
 
-    // Also handle group messages if needed, but for now focus on private
-    const snapshot = await getDocs(q);
-    const batchPromises = snapshot.docs.map(messageDoc => {
-      const data = messageDoc.data() as DiscussionMessage;
-      const readBy = data.readBy || [];
-      if (!readBy.includes(currentUserId)) {
-        return updateDoc(doc(db, 'messages', messageDoc.id), {
-          readBy: [...readBy, currentUserId]
-        });
-      }
-      return Promise.resolve();
-    });
+      const snapshot = await getDocs(q);
+      const batchPromises = snapshot.docs.map((messageDoc) => {
+        const data = messageDoc.data() as DiscussionMessage;
+        const readBy = data.readBy || [];
+        if (!readBy.includes(currentUserId)) {
+          return updateDoc(doc(db, path, messageDoc.id), {
+            readBy: [...readBy, currentUserId]
+          });
+        }
+        return Promise.resolve();
+      });
 
-    await Promise.all(batchPromises);
+      await Promise.all(batchPromises);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
   },
 
   getUnreadCounts: (currentUserId: string, callback: (counts: Record<string, number>) => void) => {
+    if (!auth.currentUser || !currentUserId) {
+      return () => {};
+    }
+    const path = 'messages';
     const q = query(
-      collection(db, 'messages'),
+      collection(db, path),
       where('recipientId', 'in', [currentUserId, 'group']),
       orderBy('timestamp', 'desc'),
       firestoreLimit(100)
     );
 
-    return onSnapshot(q, (snapshot) => {
-      const counts: Record<string, number> = {};
-      snapshot.docs.forEach(doc => {
-        const msg = doc.data() as DiscussionMessage;
-        const readBy = msg.readBy || [];
-        if (msg.authorId !== currentUserId && !readBy.includes(currentUserId)) {
-          const key = msg.recipientId === 'group' ? 'group' : msg.authorId;
-          counts[key] = (counts[key] || 0) + 1;
-        }
-      });
-      callback(counts);
-    }, (error) => {
-      console.error("Unread Counts Error (may need index):", error);
-    });
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const counts: Record<string, number> = {};
+        snapshot.docs.forEach((docSnap) => {
+          const msg = docSnap.data() as DiscussionMessage;
+          const readBy = msg.readBy || [];
+          if (msg.authorId !== currentUserId && !readBy.includes(currentUserId)) {
+            const key = msg.recipientId === 'group' ? 'group' : msg.authorId;
+            counts[key] = (counts[key] || 0) + 1;
+          }
+        });
+        callback(counts);
+      },
+      (error) => {
+        console.error('Unread Counts Error (may need index):', error);
+      }
+    );
   },
 
-  addDiscussionMessage: async (msgData: { authorId: string, content: string, recipientId?: string }) => {
-    const userDoc = await getDoc(doc(db, 'members', msgData.authorId));
-    const userData = userDoc.exists() ? userDoc.data() as Member : null;
+  addDiscussionMessage: async (msgData: { authorId: string; content: string; recipientId?: string }) => {
+    const path = 'messages';
+    try {
+      const userDoc = await getDoc(doc(db, 'members', msgData.authorId));
+      const userData = userDoc.exists() ? (userDoc.data() as Member) : null;
 
-    const newMsg = {
-      authorId: msgData.authorId,
-      authorName: userData?.name || 'Membre',
-      authorAvatar: userData?.avatar || '',
-      content: msgData.content,
-      recipientId: msgData.recipientId || 'group',
-      readBy: [msgData.authorId],
-      timestamp: new Date().toISOString(),
-      displayTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
+      const newMsg = {
+        authorId: msgData.authorId,
+        authorName: userData?.name || 'Membre',
+        authorAvatar: userData?.avatar || '',
+        content: msgData.content,
+        recipientId: msgData.recipientId || 'group',
+        readBy: [msgData.authorId],
+        timestamp: new Date().toISOString(),
+        displayTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      };
 
-    const docRef = await addDoc(collection(db, 'messages'), newMsg);
-    return { id: docRef.id, ...newMsg } as DiscussionMessage;
+      const docRef = await addDoc(collection(db, path), newMsg);
+      return { id: docRef.id, ...newMsg } as DiscussionMessage;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
   },
 
   deleteDiscussionMessage: async (msgId: string) => {
-    await deleteDoc(doc(db, 'messages', msgId));
+    const path = `messages/${msgId}`;
+    try {
+      await deleteDoc(doc(db, 'messages', msgId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
   },
 
-  // --- LOGIQUE ADMIN (Maintenant Firestore) ---
+  // --- LOGIQUE ADMIN ---
   getNotifications: async (): Promise<AppNotification[]> => {
-    const snapshot = await getDocs(collection(db, 'notifications'));
-    return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as unknown as AppNotification));
+    const path = 'notifications';
+    try {
+      const q = query(collection(db, path), firestoreLimit(50));
+      const snapshot = await getDocs(q);
+      return snapshot.docs.map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as unknown as AppNotification));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   },
 
   addNotification: async (notification: AppNotification) => {
+    const path = 'notifications';
     const { id, ...data } = notification as any;
-    await addDoc(collection(db, 'notifications'), data);
+    try {
+      await addDoc(collection(db, path), data);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
   },
 
   getStrategicGoals: async (): Promise<any[]> => {
-    const snapshot = await getDocs(collection(db, 'goals'));
-    return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const path = 'goals';
+    try {
+      const q = query(collection(db, path), firestoreLimit(50));
+      const snapshot = await getDocs(q);
+      return snapshot.docs.map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   },
 
   addStrategicGoal: async (text: string) => {
-    await addDoc(collection(db, 'goals'), { text, isCompleted: false });
-    return storageService.getStrategicGoals();
+    const path = 'goals';
+    try {
+      await addDoc(collection(db, path), { text, isCompleted: false });
+      return storageService.getStrategicGoals();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
   },
 
   toggleStrategicGoal: async (id: string) => {
-    const goalRef = doc(db, 'goals', id);
-    const goalSnap = await getDoc(goalRef);
-    if (goalSnap.exists()) {
-      await updateDoc(goalRef, { isCompleted: !goalSnap.data().isCompleted });
+    const path = `goals/${id}`;
+    try {
+      const goalRef = doc(db, 'goals', id);
+      const goalSnap = await getDoc(goalRef);
+      if (goalSnap.exists()) {
+        await updateDoc(goalRef, { isCompleted: !goalSnap.data().isCompleted });
+      }
+      return storageService.getStrategicGoals();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
     }
-    return storageService.getStrategicGoals();
   },
 
   deleteStrategicGoal: async (id: string) => {
-    await deleteDoc(doc(db, 'goals', id));
-    return storageService.getStrategicGoals();
+    const path = `goals/${id}`;
+    try {
+      await deleteDoc(doc(db, 'goals', id));
+      return storageService.getStrategicGoals();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
   },
 
   getVictories: async (): Promise<ClusterVictory[]> => {
-    const snapshot = await getDocs(collection(db, 'victories'));
-    return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as ClusterVictory));
+    const path = 'victories';
+    try {
+      const q = query(collection(db, path), firestoreLimit(50));
+      const snapshot = await getDocs(q);
+      return snapshot.docs.map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as ClusterVictory));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   },
 
   addVictory: async (v: ClusterVictory) => {
+    const path = 'victories';
     const { id, ...data } = v as any;
-    await addDoc(collection(db, 'victories'), data);
-    return storageService.getVictories();
+    try {
+      await addDoc(collection(db, path), data);
+      return storageService.getVictories();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
   },
 
   updateVictory: async (id: string, data: any) => {
-    await updateDoc(doc(db, 'victories', id), data);
-    return storageService.getVictories();
+    const path = `victories/${id}`;
+    try {
+      await updateDoc(doc(db, 'victories', id), data);
+      return storageService.getVictories();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
   },
 
   deleteVictory: async (id: string) => {
-    await deleteDoc(doc(db, 'victories', id));
-    return storageService.getVictories();
+    const path = `victories/${id}`;
+    try {
+      await deleteDoc(doc(db, 'victories', id));
+      return storageService.getVictories();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
   },
 
   saveFcmToken: async (userId: string, token: string): Promise<void> => {
@@ -454,7 +668,7 @@ export const storageService = {
       const userRef = doc(db, 'members', userId);
       await updateDoc(userRef, { fcmToken: token });
     } catch (error) {
-      console.error("Error saving FCM token", error);
+      console.error('Error saving FCM token', error);
     }
   }
 };

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { storageService } from '../services/storageService';
-import { Member, Notification as AppNotification, ClusterVictory, StrategicGoal, Post } from '../types';
+import { Member, AppNotification, ClusterVictory, StrategicGoal, Post } from '../types';
 import { Bell, Send, CheckCircle, Plus, Trash2, Target, ShieldAlert, Trophy, Edit2, Save, X, Lock, MessageSquare, AlertOctagon, Loader2 } from 'lucide-react';
 
 export const AdminPanel: React.FC<{ currentUser: Member | null }> = ({ currentUser }) => {

@@ -1,0 +1,170 @@
+{
+  "entities": {
+    "MemberPublic": {
+      "title": "MemberPublic",
+      "description": "Public directory profile for a Cluster member (excludes PII)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "sector": { "type": "string", "maxLength": 80 },
+        "location": { "type": "object" },
+        "avatar": { "type": "string", "maxLength": 200000 },
+        "joinedDate": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["Active", "En Formation", "Certifiée"] },
+        "trainingProgress": { "type": "number" },
+        "badges": { "type": "array" },
+        "role": { "type": "string", "enum": ["ADMIN", "MEMBER"] },
+        "completedTrainings": { "type": "array" }
+      },
+      "required": ["id", "name", "status", "trainingProgress", "badges", "role", "completedTrainings"]
+    },
+    "MemberPrivate": {
+      "title": "MemberPrivate",
+      "description": "Private PII and financial metrics for a Cluster member",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 150 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 200 },
+        "financialData": { "type": "array" },
+        "fcmToken": { "type": "string", "maxLength": 500 }
+      }
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Community feed post",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 100 },
+        "authorAvatar": { "type": "string", "maxLength": 200000 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 5000 },
+        "type": { "type": "string", "enum": ["Besoin", "Partage", "Succès", "Question"] },
+        "likes": { "type": "number" },
+        "comments": { "type": "number" },
+        "likedBy": { "type": "array" },
+        "image": { "type": "string", "maxLength": 900000 },
+        "timestamp": { "type": "string", "minLength": 1, "maxLength": 60 }
+      },
+      "required": ["authorId", "content", "type", "likes", "comments", "likedBy", "timestamp"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Comment on a community feed post",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "timestamp": { "type": "string", "minLength": 1, "maxLength": 60 }
+      },
+      "required": ["postId", "authorId", "authorName", "content", "timestamp"]
+    },
+    "TrainingResource": {
+      "title": "TrainingResource",
+      "description": "Training material added by Cluster administrators",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "type": { "type": "string", "enum": ["PDF", "VIDEO", "AUDIO", "WORD", "LINK"] },
+        "url": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "thumbnail": { "type": "string", "maxLength": 1000 },
+        "duration": { "type": "string", "maxLength": 50 },
+        "dateAdded": { "type": "string", "maxLength": 50 },
+        "authorName": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["title", "description", "type", "url", "dateAdded", "authorName"]
+    },
+    "DiscussionMessage": {
+      "title": "DiscussionMessage",
+      "description": "Group or direct message between Cluster members",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorAvatar": { "type": "string", "maxLength": 200000 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "readBy": { "type": "array" },
+        "timestamp": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "displayTime": { "type": "string", "maxLength": 20 }
+      },
+      "required": ["authorId", "authorName", "content", "recipientId", "readBy", "timestamp", "displayTime"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Official Cluster announcement",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "date": { "type": "string", "maxLength": 50 },
+        "authorName": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["title", "message", "date", "authorName"]
+    },
+    "StrategicGoal": {
+      "title": "StrategicGoal",
+      "description": "Strategic Cluster goal tracked by administrators",
+      "type": "object",
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "isCompleted": { "type": "boolean" }
+      },
+      "required": ["text", "isCompleted"]
+    },
+    "ClusterVictory": {
+      "title": "ClusterVictory",
+      "description": "Published Cluster success story",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "date": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["title", "description", "date"]
+    }
+  },
+  "firestore": {
+    "/members/{userId}": {
+      "schema": { "$ref": "#/entities/MemberPublic" },
+      "description": "Public directory profiles for Cluster members"
+    },
+    "/members/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/MemberPrivate" },
+      "description": "Isolated PII (email, phone, address, financial data, FCM token) owned by the member"
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Community feed posts"
+    },
+    "/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Comments linked to feed posts"
+    },
+    "/trainings/{trainingId}": {
+      "schema": { "$ref": "#/entities/TrainingResource" },
+      "description": "Training resources"
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DiscussionMessage" },
+      "description": "Group and direct messages"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Official Cluster announcements"
+    },
+    "/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/StrategicGoal" },
+      "description": "Cluster strategic goals"
+    },
+    "/victories/{victoryId}": {
+      "schema": { "$ref": "#/entities/ClusterVictory" },
+      "description": "Cluster victories"
+    }
+  }
+}
